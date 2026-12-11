@@ -1,4 +1,5 @@
 """Embed fonts selected by the Word template rather than imposing a PDF font."""
+import glob
 import os
 import threading
 
@@ -24,18 +25,128 @@ _FAMILIES = {
     "yahei": (("微软雅黑", "microsoft yahei"), ("msyh.ttc", "msyhbd.ttc", None, None)),
 }
 
+_MAC_SANS_REGULAR = (
+    ("PingFang.ttc", ("PingFangSC-Regular",), False),
+    ("STHeiti Light.ttc", ("STHeitiSC-Light", 0), False),
+    ("STHeiti Medium.ttc", ("STHeitiSC-Medium", 0), False),
+    ("Arial Unicode.ttf", (0,), False),
+)
+_MAC_SANS_BOLD = (
+    ("PingFang.ttc", ("PingFangSC-Semibold", "PingFangSC-Medium"), False),
+    ("PingFang.ttc", ("PingFangSC-Regular",), True),
+    ("STHeiti Medium.ttc", ("STHeitiSC-Medium", 0), False),
+    ("STHeiti Light.ttc", ("STHeitiSC-Light", 0), True),
+    ("Arial Unicode.ttf", (0,), True),
+)
+_MAC_TIMES_FILES = (
+    "Times New Roman.ttf",
+    "Times New Roman Bold.ttf",
+    "Times New Roman Italic.ttf",
+    "Times New Roman Bold Italic.ttf",
+)
+_MAC_ARIAL_FILES = (
+    "Arial.ttf",
+    "Arial Bold.ttf",
+    "Arial Italic.ttf",
+    "Arial Bold Italic.ttf",
+)
 
-def _font_paths(key, filename, variant):
+_MAC_FALLBACKS = {
+    ("song", 0): (
+        ("Songti.ttc", ("STSongti-SC-Regular", 6, 0), False),
+        ("STSong.ttf", (0,), False),
+        ("Arial Unicode.ttf", (0,), False),
+    ),
+    ("song", 1): (
+        ("Songti.ttc", ("STSongti-SC-Bold", 1), False),
+        ("Songti.ttc", ("STSongti-SC-Regular", 6, 0), True),
+        ("STSong.ttf", (0,), True),
+        ("Arial Unicode.ttf", (0,), True),
+    ),
+    ("deng", 0): _MAC_SANS_REGULAR,
+    ("deng", 1): _MAC_SANS_BOLD,
+    ("yahei", 0): _MAC_SANS_REGULAR,
+    ("yahei", 1): _MAC_SANS_BOLD,
+    ("hei", 0): (
+        ("STHeiti Medium.ttc", ("STHeitiSC-Medium", 0), False),
+        ("PingFang.ttc", ("PingFangSC-Medium", "PingFangSC-Regular"), False),
+        ("STHeiti Light.ttc", ("STHeitiSC-Light", 0), False),
+        ("Arial Unicode.ttf", (0,), False),
+    ),
+    ("hei", 1): (
+        ("STHeiti Medium.ttc", ("STHeitiSC-Medium", 0), True),
+        ("PingFang.ttc", ("PingFangSC-Semibold",), False),
+        ("PingFang.ttc", ("PingFangSC-Medium", "PingFangSC-Regular"), True),
+        ("Arial Unicode.ttf", (0,), True),
+    ),
+    ("kai", 0): (
+        ("Kaiti.ttc", ("STKaitiSC-Regular", 0), False),
+        ("STKaiti.ttf", (0,), False),
+        ("Songti.ttc", ("STSongti-SC-Regular", 6, 0), False),
+    ),
+    ("kai", 1): (
+        ("Kaiti.ttc", ("STKaitiSC-Bold",), False),
+        ("Kaiti.ttc", ("STKaitiSC-Regular", 0), True),
+        ("STKaiti.ttf", (0,), True),
+        ("Songti.ttc", ("STSongti-SC-Bold", 1), False),
+    ),
+    ("fang", 0): (
+        ("STFangsong.ttf", (0,), False),
+        ("FangSong.ttf", (0,), False),
+        ("Songti.ttc", ("STSongti-SC-Regular", 6, 0), False),
+    ),
+    ("fang", 1): (
+        ("STFangsong.ttf", (0,), True),
+        ("FangSong.ttf", (0,), True),
+        ("Songti.ttc", ("STSongti-SC-Bold", 1), False),
+        ("Songti.ttc", ("STSongti-SC-Regular", 6, 0), True),
+    ),
+}
+
+
+def _macos_font_dirs():
+    return (
+        os.path.expanduser("~/Library/Fonts"),
+        "/Library/Fonts",
+        "/Library/Fonts/Microsoft",
+        "/Applications/Microsoft Word.app/Contents/Resources/DFonts",
+        "/System/Library/Fonts/Supplemental",
+        "/System/Library/Fonts",
+    )
+
+
+def _macos_asset_paths(filename):
+    assets_root = "/System/Library/AssetsV2"
+    if not os.path.isdir(assets_root):
+        return []
+    pattern = os.path.join(assets_root, "com_apple_MobileAsset_Font*", "*", "AssetData", filename)
+    return sorted(glob.glob(pattern))
+
+
+def _iter_macos_file_paths(filename):
+    for directory in _macos_font_dirs():
+        yield os.path.join(directory, filename)
+    for asset_path in _macos_asset_paths(filename):
+        yield asset_path
+
+
+def _macos_specs(key, variant):
+    if key == "times":
+        return ((_MAC_TIMES_FILES[variant], (0,), False),)
+    if key in ("arial", "calibri"):
+        return ((_MAC_ARIAL_FILES[variant], (0,), False),)
+    return _MAC_FALLBACKS.get((key, variant), ())
+
+
+def _font_candidates(key, filename, variant, default_synthetic):
     if filename:
-        yield os.path.join(os.environ.get("WINDIR", "C:/Windows"), "Fonts", filename)
-    mac = {
-        "song": "Songti.ttc",
-        "times": ("Times New Roman.ttf", "Times New Roman Bold.ttf",
-                  "Times New Roman Italic.ttf", "Times New Roman Bold Italic.ttf")[variant],
-        "arial": ("Arial.ttf", "Arial Bold.ttf", "Arial Italic.ttf", "Arial Bold Italic.ttf")[variant],
-    }.get(key)
-    if mac:
-        yield os.path.join("/System/Library/Fonts/Supplemental", mac)
+        yield os.path.join(os.environ.get("WINDIR", "C:/Windows"), "Fonts", filename), 0, default_synthetic
+        for path in _iter_macos_file_paths(filename):
+            yield path, 0, default_synthetic
+    for mac_file, subfonts, synthetic_bold in _macos_specs(key, variant):
+        for path in _iter_macos_file_paths(mac_file):
+            for subfont in subfonts:
+                yield path, subfont, synthetic_bold
 
 
 def _registered_font(family, bold=False, italic=False):
@@ -51,17 +162,17 @@ def _registered_font(family, bold=False, italic=False):
         filenames = _FAMILIES[key][1]
         # SimSun has no separate bold face. Word synthesizes that weight too.
         requested = filenames[variant]
-        synthetic_bold = bool(bold and requested is None)
+        default_synthetic = bool(bold and requested is None)
         if italic and requested is None:
             raise ValueError("原模板字体“%s”的斜体不可用，请使用 Word 另存 PDF。" % family)
         filename = requested or filenames[0]
         name = "Template_%s_%s" % (key, variant)
         failures = []
-        for path in _font_paths(key, filename, variant):
+        for path, subfont, synthetic_bold in _font_candidates(key, filename, variant, default_synthetic):
             if not os.path.isfile(path):
                 continue
             try:
-                pdfmetrics.registerFont(TTFont(name, path, subfontIndex=0))
+                pdfmetrics.registerFont(TTFont(name, path, subfontIndex=subfont))
                 pdfmetrics.registerFontFamily(name, normal=name, bold=name, italic=name, boldItalic=name)
                 if synthetic_bold:
                     register_synthetic_bold(name)
